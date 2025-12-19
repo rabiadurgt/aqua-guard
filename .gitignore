@@ -1,0 +1,37 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Secrets
+.env
+.env.*
+
+# Outputs / artifacts (büyük dosyalar)
+data/outputs/
+data/processed/
+outputs/
+models/
+checkpoints/
+artifacts/
+
+# Data (ham veriyi de koymak istemiyorsan aç)
+# data/raw/
+
+# Big file types
+*.parquet
+*.pkl
+*.joblib
+*.pt
+*.onnx
+*.zip
+
+# Editor
+.vscode/
+
+
+data/raw/
+reports/
+

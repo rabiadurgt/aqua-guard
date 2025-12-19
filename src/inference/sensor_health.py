@@ -1,0 +1,1 @@
+ # missing/flatline/spike/drift tespitleri (batch)
