@@ -35,7 +35,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 
-### Çalıştırma 
+### 3) Çalıştırma 
 1) Hazırlık / doğrulama → python -m src.pipeline.run_prepare
 2) Feature üretimi → python -m src.pipeline.run_features
 3) Inference (anomali + sensör sağlık) → python -m src.pipeline.run_inference
