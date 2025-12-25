@@ -34,7 +34,7 @@ def apply_theme(dark_mode: bool) -> None:
         button_border = "rgba(255,255,255,0.18)"
         select_bg = "#FFFFFF"
         select_text = "#111111"
-        brand_navy = "#0B2F6B"
+        brand_navy = "#FFFFFF"
         brand_glow = "rgba(78,163,255,0.22)"
         header_icon = "rgba(242,246,255,0.92)"
         divider_color = "rgba(255,255,255,0.18)"
@@ -264,11 +264,6 @@ def render_sidebar() -> str:
     # ✅ Toggle en alta insin
     st.sidebar.markdown('<div class="sidebar-spacer"></div>', unsafe_allow_html=True)
 
-    st.sidebar.markdown(
-        '<div style="font-weight:800; font-size: 0.98rem; margin: 6px 0 6px 0;">Tema</div>',
-        unsafe_allow_html=True,
-    )
-
     # ✅ Switch: Dark/Light
     st.sidebar.toggle(
         "Dark Mode",
@@ -296,8 +291,8 @@ def render_home() -> None:
         st.markdown("### Anomali Tespiti & Sensör Analizi")
         st.markdown(
             "<p style='max-width: 820px; margin-top: 10px;'>"
-            "Bu ekran, sensör verileri üzerinden <b>autoencoder tabanlı anomali skorlarını</b> "
-            "görselleştirir. Soldan filtreleri seçip analizi başlatabilirsin."
+            "Bu uygulama, sensör verileri üzerinden <b>autoencoder tabanlı anomali skorlarını</b> "
+            "görselleştirir."
             "</p>",
             unsafe_allow_html=True,
         )

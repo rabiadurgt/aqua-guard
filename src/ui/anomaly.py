@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-
-import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -51,59 +49,86 @@ def load_predictions() -> pd.DataFrame:
     return df
 
 
-def sidebar_filters(df: pd.DataFrame, ts_col: str):
-    """Sol taraftaki filtre bileşenleri (farm, cage, tarih, hassasiyet)."""
-    st.sidebar.title("Filtreler")
+def _reset_cage_and_results() -> None:
+    """Çiftlik değişince kafesi sıfırla + eski sonuçları gizle + status mesajını temizle."""
+    st.session_state["anomaly_filter_cage"] = "Seçiniz"
+    st.session_state.pop("anomaly_last_run_key", None)
+    st.session_state.pop("anomaly_status_msg", None)
 
-    # --- Çiftlik seçimi ---
-    farms = sorted(df["farm_id"].dropna().unique().tolist()) if "farm_id" in df.columns else []
-    farm_option = st.sidebar.selectbox(
-        "Çiftlik (farm_id)",
-        options=["Seçiniz"] + farms,
-        index=0,
-    )
-    farm = None if farm_option == "Seçiniz" else farm_option
 
-    # --- Kafes seçimi ---
-    if "cage_id" in df.columns and farm is not None:
-        cages_for_farm = sorted(df.loc[df["farm_id"] == farm, "cage_id"].dropna().unique().tolist())
-        cage_option = st.sidebar.selectbox(
-            "Kafes (cage_id)",
-            options=["Seçiniz"] + cages_for_farm,
-            index=0,
-        )
-    else:
-        cage_option = st.sidebar.selectbox(
-            "Kafes (cage_id)",
-            options=["Seçiniz"],
-            index=0,
-        )
-
-    cage = None
-    if farm is not None and cage_option not in ("Seçiniz"):
-        cage = cage_option
-
-    # --- Tarih aralığı ---
+def top_filters_compact(df: pd.DataFrame, ts_col: str):
+    """Başlığın hemen altına kompakt filtre + buton altına durum mesajı."""
     global_min = df[ts_col].min()
     global_max = df[ts_col].max()
 
-    start_date, end_date = st.sidebar.date_input(
-        "Tarih aralığı",
-        value=(global_min.date(), global_max.date()),
-        min_value=global_min.date(),
-        max_value=global_max.date(),
-    )
+    farms = sorted(df["farm_id"].dropna().unique().tolist()) if "farm_id" in df.columns else []
+
+    st.markdown("### Filtreler")
+
+    r1c1, r1c2 = st.columns(2, gap="large")
+
+    with r1c1:
+        farm_option = st.selectbox(
+            "Çiftlik (farm_id)",
+            options=["Seçiniz"] + farms,
+            index=0,
+            key="anomaly_filter_farm",
+            on_change=_reset_cage_and_results,  #  farm değişince cage reset
+        )
+    farm = None if farm_option == "Seçiniz" else farm_option
+
+    # cage seçenekleri farm'a bağlı
+    if "cage_id" in df.columns and farm is not None:
+        cages_for_farm = sorted(df.loc[df["farm_id"] == farm, "cage_id"].dropna().unique().tolist())
+        cage_options = ["Seçiniz"] + cages_for_farm
+        cage_disabled = False
+    else:
+        cage_options = ["Seçiniz"]
+        cage_disabled = True
+
+    with r1c2:
+        cage_option = st.selectbox(
+            "Kafes (cage_id)",
+            options=cage_options,
+            index=0,
+            key="anomaly_filter_cage",
+            disabled=cage_disabled,  #  farm seçilmeden seçilemesin
+        )
+    cage = None if (farm is None or cage_option == "Seçiniz") else cage_option
+
+    st.markdown('<div class="ag-tight-divider"></div>', unsafe_allow_html=True)
+
+    st.markdown("**Tarih Aralığı Seçiniz:**")
+    r2c1, r2c2 = st.columns(2, gap="large")
+    with r2c1:
+        start_date = st.date_input(
+            "Başlangıç Tarihi",
+            value=global_min.date(),
+            min_value=global_min.date(),
+            max_value=global_max.date(),
+            key="anomaly_filter_start_date",
+        )
+    with r2c2:
+        end_date = st.date_input(
+            "Bitiş Tarihi",
+            value=global_max.date(),
+            min_value=global_min.date(),
+            max_value=global_max.date(),
+            key="anomaly_filter_end_date",
+        )
+
     start = pd.to_datetime(start_date)
     end = pd.to_datetime(end_date) + pd.Timedelta(days=1)  # dahil olsun
 
-    # --- Hassasiyet slider'ı ---
-    st.sidebar.markdown("---")
-    sens = st.sidebar.slider(
+    st.markdown('<div class="ag-tight-divider"></div>', unsafe_allow_html=True)
+
+    sens = st.slider(
         "Hassasiyet (eşik çarpanı)",
         min_value=0.5,
         max_value=2.0,
-        value=1.0,
+        value=float(st.session_state.get("anomaly_filter_sens", 1.0)),
         step=0.05,
+        key="anomaly_filter_sens",
         help=(
             "1.0 = modelin orijinal eşiği\n"
             "< 1.0 → daha hassas (daha çok alarm)\n"
@@ -111,14 +136,26 @@ def sidebar_filters(df: pd.DataFrame, ts_col: str):
         ),
     )
 
-    # --- Başlat butonu ---
-    st.sidebar.markdown("")
-    run_detection = st.sidebar.button(
+    # Validasyonlar
+    date_ok = (end > start)
+    can_run = (farm is not None) and (cage is not None) and date_ok
+
+    if not date_ok:
+        st.warning("Bitiş tarihi, başlangıç tarihinden küçük olamaz.")
+
+    run_clicked = st.button(
         "🚀 Anomali Tespitini Başlat",
         use_container_width=True,
+        disabled=not can_run,  #  filtreler seçilmeden basılamaz
     )
 
-    return farm, cage, start, end, sens, run_detection
+    #  BUTONUN HEMEN ALTINA DURUM MESAJI
+    status_ph = st.empty()
+    msg = st.session_state.get("anomaly_status_msg")
+    if msg:
+        status_ph.success(msg)
+
+    return farm, cage, start, end, float(sens), run_clicked, can_run, status_ph
 
 
 def compute_ui_flags(df: pd.DataFrame, sens_factor: float) -> pd.DataFrame:
@@ -138,55 +175,54 @@ def compute_ui_flags(df: pd.DataFrame, sens_factor: float) -> pd.DataFrame:
 
 
 def render_anomaly_page() -> None:
+    #  Slider küçültme vs.
+    st.markdown(
+        """
+        <style>
+          .ag-tight-divider{
+            height: 1px;
+            background: rgba(14,17,23,0.10);
+            margin: 10px 0 10px 0;
+          }
+          div[data-testid="stSlider"]{
+            transform: scale(0.92);
+            transform-origin: left top;
+          }
+          .block-container { padding-top: 0.8rem !important; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     st.title("🌊 Anomali Tespiti – AquaGuard")
     st.markdown(
-        "Bu ekran, sensör verileri üzerinden **autoencoder tabanlı anomali skorlarını** "
-        "görselleştirir. Soldan filtreleri seçip analizi başlatabilirsin."
+        "Bu ekran, sensör verileri üzerinden **autoencoder tabanlı anomali skorlarını** görselleştirir.  \n"
+    
     )
 
     # 1) Veriyi yükle
     df_all = load_predictions()
     ts_col = "timestamp" if "timestamp" in df_all.columns else "ts_utc"
 
-    # 1.5) Genel özet
-    n_rows_all = len(df_all)
-    n_farms = df_all["farm_id"].nunique() if "farm_id" in df_all.columns else 0
-    n_cages = df_all["cage_id"].nunique() if "cage_id" in df_all.columns else 0
-    t_min_all = df_all[ts_col].min()
-    t_max_all = df_all[ts_col].max()
-    total_anoms = int(df_all.get("is_anomaly", pd.Series(0, index=df_all.index)).sum())
-    rate_anoms = 100.0 * total_anoms / n_rows_all if n_rows_all > 0 else 0.0
-
-    g1, g2, g3, g4, g5 = st.columns(5)
-    with g1:
-        st.metric("Toplam Satır", f"{n_rows_all:,}")
-    with g2:
-        st.metric("Çiftlik Sayısı", n_farms)
-    with g3:
-        st.metric("Kafes Sayısı", n_cages)
-    with g4:
-        st.metric("Veri Başlangıcı", t_min_all.strftime("%Y-%m-%d"))
-    with g5:
-        st.metric("Veri Bitişi", t_max_all.strftime("%Y-%m-%d"))
-
-    st.caption(
-        f"Model çıktısına göre toplam anomali oranı (genel): **{rate_anoms:.2f}%** "
-        f"({total_anoms} satır)."
-    )
-    st.markdown("---")
-
     # 2) Filtreler
-    farm, cage, start, end, sens_factor, run_detection = sidebar_filters(df_all, ts_col)
+    farm, cage, start, end, sens_factor, run_clicked, can_run, status_ph = top_filters_compact(df_all, ts_col)
 
-    # 3) Seçim kontrolü
-    if farm is None or cage is None:
-        st.info(
-            "Analize başlamak için soldan sırasıyla **Çiftlik** ve **Kafes** seç. "
-            "Tarih aralığını ayarlayıp ardından **'🚀 Anomali Tespitini Başlat'** butonuna bas."
-        )
+    # 3) Sonuçların sadece "başlat" ile gelmesi
+    current_key = (farm, cage, str(start.date()), str((end - pd.Timedelta(days=1)).date()), float(sens_factor))
+
+    if run_clicked and can_run:
+        st.session_state["anomaly_last_run_key"] = current_key
+        # butona basınca önce mesajı temizle (sonra başarı yazacağız)
+        st.session_state.pop("anomaly_status_msg", None)
+
+    should_show_results = st.session_state.get("anomaly_last_run_key") == current_key
+
+    # 4) Başlatılmadıysa sonuç gösterme
+    if not should_show_results:
+        st.info("Filtreleri seçip **'🚀 Anomali Tespitini Başlat'** butonuna basınca sonuçlar burada görünecek.")
         return
 
-    # 4) Filtre uygula
+    # 5) Filtre uygula
     df_sel = df_all[
         (df_all["farm_id"] == farm)
         & (df_all["cage_id"] == cage)
@@ -196,43 +232,33 @@ def render_anomaly_page() -> None:
 
     if df_sel.empty:
         st.warning("Bu filtreler için veri bulunamadı.")
+        st.session_state["anomaly_status_msg"] = "Sonuç oluşturulamadı: Bu filtreler için veri bulunamadı."
+        status_ph.warning(st.session_state["anomaly_status_msg"])
         return
 
-    # 5) UI anomaly flag
+    # 6) UI anomaly flag
     df_sel = compute_ui_flags(df_sel, sens_factor)
 
-    # 6) Buton bekle
-    if not run_detection:
-        st.info(
-            f"Seçili filtreler: **{farm} / {cage}** "
-            f"({start.date()} → {(end - pd.Timedelta(days=1)).date()}).  \n"
-            "Analizi çalıştırmak için soldaki **'🚀 Anomali Tespitini Başlat'** butonuna bas."
-        )
-        return
+    #  BURADA “SONUÇLAR HAZIR” MESAJI
+    st.session_state["anomaly_status_msg"] = "✅ Sonuçlar hazırlandı. Aşağıdan grafik ve tabloları inceleyebilirsin."
+    status_ph.success(st.session_state["anomaly_status_msg"])
 
     # 7) Özet metrikler
     n_rows = len(df_sel)
     n_anoms = int(df_sel["is_anomaly_ui"].sum())
     rate = 100.0 * n_anoms / n_rows if n_rows > 0 else 0.0
 
-    col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        st.metric("Çiftlik", farm)
-    with col2:
-        st.metric("Kafes", cage)
-    with col3:
-        st.metric("Toplam Satır (filtreli)", f"{n_rows:,}")
-    with col4:
-        st.metric("Anomali Oranı", f"{rate:.2f} %")
+    st.markdown("---")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Çiftlik", str(farm))
+    c2.metric("Kafes", str(cage))
+    c3.metric("Toplam Satır (filtreli)", f"{n_rows:,}")
+    c4.metric("Anomali Oranı", f"{rate:.2f} %")
 
     st.markdown("---")
 
     # 8) Zaman serisi grafikleri
-    sensor_cols = [
-        "dissolved_oxygen_mgL",
-        "temperature_c",
-        "ph",
-    ]
+    sensor_cols = ["dissolved_oxygen_mgL", "temperature_c", "ph"]
     available_sensors = [c for c in sensor_cols if c in df_sel.columns]
 
     import altair as alt
@@ -241,11 +267,7 @@ def render_anomaly_page() -> None:
         st.subheader("📈 Sensör Zaman Serileri")
 
         plot_cols = [ts_col] + available_sensors
-        df_long = df_sel[plot_cols].melt(
-            id_vars=[ts_col],
-            var_name="sensor",
-            value_name="value",
-        )
+        df_long = df_sel[plot_cols].melt(id_vars=[ts_col], var_name="sensor", value_name="value")
 
         sensor_name_map = {
             "dissolved_oxygen_mgL": "Çözünmüş Oksijen (mg/L)",
@@ -254,7 +276,6 @@ def render_anomaly_page() -> None:
         }
         df_long["sensor_label"] = df_long["sensor"].map(sensor_name_map).fillna(df_long["sensor"])
 
-        # Altair renk skalası (sabit, okunaklı)
         color_scale = alt.Scale(
             domain=list(sensor_name_map.values()),
             range=["#1f77b4", "#ff7f0e", "#2ca02c"],
@@ -306,10 +327,7 @@ def render_anomaly_page() -> None:
 
         points = (
             base.mark_point(color="red", size=40)
-            .encode(
-                y=alt.Y("anomaly_mse:Q"),
-                tooltip=tooltip_cols,
-            )
+            .encode(y=alt.Y("anomaly_mse:Q"), tooltip=tooltip_cols)
             .transform_filter("datum.is_anomaly_ui == 1")
         )
 
@@ -327,21 +345,12 @@ def render_anomaly_page() -> None:
         if c in df_sel.columns:
             cols_for_table.append(c)
 
-    anoms = (
-        df_sel[df_sel["is_anomaly_ui"] == 1][cols_for_table]
-        .sort_values(ts_col)
-        .head(50)
-    )
+    anoms = df_sel[df_sel["is_anomaly_ui"] == 1][cols_for_table].sort_values(ts_col).head(50)
     st.dataframe(anoms, use_container_width=True, hide_index=True)
 
 
 def main() -> None:
-    # Standalone çalıştırma için page_config burada
-    st.set_page_config(
-        page_title="Anomali Tespiti",
-        page_icon="🌊",
-        layout="wide",
-    )
+    st.set_page_config(page_title="Anomali Tespiti", page_icon="🌊", layout="wide")
     render_anomaly_page()
 
 
